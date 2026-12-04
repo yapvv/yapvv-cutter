@@ -1,0 +1,25 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>yapvv - cutter</title><link rel="stylesheet" href="studio.css"><script defer src="studio.js"></script></head><body>
+<header><div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>yapvv <em>-</em> cutter</div><nav aria-label="Навигация"><button id="studioNav" class="tab active">Студия</button><button id="projectsNav" class="tab">Проекты</button></nav><span class="local"><b></b>Локальная студия</span></header>
+<main id="studioPage">
+<div class="pagehead"><div><h1>Монтажная студия</h1><p id="projectname">Выберите исходник для монтажа</p></div></div>
+<div class="workspace">
+<aside class="panel settings"><h2>Настройки</h2>
+<section><h3>Источник видео <button class="info" data-help="Выберите локальный видеофайл со звуком длительностью от 20 секунд.">i</button></h3>
+<button id="pick" class="file"><span class="fileicon">▸</span><span class="filecopy"><strong id="filename">Выбрать видео</strong><small id="filemeta">MP4, MOV, MKV, WebM…</small></span><span aria-hidden="true">＋</span></button></section>
+<section><h3>Распознавание речи <button class="info" data-help="Small входит в сборку. Base быстрее, medium требовательнее. Для первой загрузки другой модели нужен интернет. CUDA использует видеокарту.">i</button></h3>
+<div class="pair"><label>Модель<select id="model"><option>small</option><option>base</option><option>medium</option></select></label><label>Устройство<select id="device"><option value="cuda">NVIDIA CUDA</option><option value="cpu">CPU</option></select></label></div></section>
+<section><h3>Поиск моментов <button class="info" data-help="Быстрая Ollama оценивает короткий список из разных частей записи. Поиск по тексту пропускает языковую модель. Полная Ollama оценивает все варианты.">i</button></h3>
+<label>Метод<select id="method"><option>Ollama · быстро</option><option>Быстрый по тексту</option><option>Ollama</option></select></label></section>
+<section><h3>Параметры генерации <button class="info" data-help="Верхняя граница числа роликов. Каждый фрагмент длится от 20 до 60 секунд.">i</button></h3><label>Максимум клипов<select id="count"><option>5</option><option>3</option><option>8</option><option>12</option></select></label></section>
+<button id="analyze" class="primary" disabled>Найти моменты <span>↗</span></button><small id="estimate"></small><details class="machine"><summary>Мой компьютер</summary><p id="hardware">Определяем характеристики…</p></details></aside>
+<section class="panel moments"><div class="panelhead"><h2>Моменты</h2><span id="total" class="badge">0</span></div>
+<div id="empty" class="empty"><div class="wave" aria-hidden="true"></div><h3>Здесь появятся моменты</h3><p>Выберите видео и нажмите «Найти моменты».</p></div>
+<div id="results" hidden><div class="checkall"><label><input id="all" type="checkbox">Выбрать все</label><small id="checked"></small></div><div id="cards"></div></div>
+</section>
+<aside class="panel preview"><div class="panelhead"><h2>Предпросмотр</h2><button id="expand" class="expand" disabled>⛶ Крупнее</button></div><div class="player" id="player"><button id="shrink" hidden>Свернуть · Esc</button><video id="video" controls playsinline hidden></video><div id="screen"><span class="frame" aria-hidden="true">▷</span><small>Вертикальный клип</small></div></div>
+<button id="play" disabled>Подготовить предпросмотр</button><details id="detail" hidden><summary>Текст момента</summary><h3 id="cliptitle"></h3><p id="transcript"></p></details>
+<div class="format"><label>Субтитры<select id="style"><option>Лайм</option><option>Лаванда</option><option>Янтарь</option></select></label><label>Кадрирование<select id="crop"><option>По говорящему</option><option>По центру</option></select></label></div>
+<button id="export" class="primary" disabled>Экспортировать · 0</button><small id="exportEta" class="spec"></small><small class="spec">MP4 · 1080 × 1920 · 30 fps</small></aside>
+</div></main>
+<main id="projectsPage" hidden><div class="pagehead"><h1>Проекты</h1><button id="browse">Открыть из файла…</button></div><section class="panel" id="library"></section></main>
+<footer><div class="statusline"><b id="lamp"></b><strong id="status" role="status">Готово к работе</strong><small id="elapsed"></small><button id="folder" hidden>Открыть папку</button><button id="cancel" disabled>Отменить</button></div><div id="track"><i></i></div></footer><div id="tip" role="tooltip" hidden></div></body></html>

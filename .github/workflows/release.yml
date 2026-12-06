@@ -16,7 +16,7 @@ permissions:
 
 concurrency:
   group: windows-release
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   verify:
@@ -35,8 +35,22 @@ jobs:
           $download = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'Cutter Downloads')
           $exe = Join-Path $download.FullName 'yapvv-cutter-windows-x64.exe'
           Copy-Item -LiteralPath 'yapvv - cutter.exe' -Destination $exe
-          $run = Start-Process -FilePath $exe -ArgumentList '--check-only' -WorkingDirectory $download.FullName -Wait -PassThru
-          Get-Content -LiteralPath "$env:LOCALAPPDATA\yapvv-cutter\startup.log"
+          $run = Start-Process -FilePath $exe -ArgumentList '--check-only' -WorkingDirectory $download.FullName -WindowStyle Hidden -PassThru
+          $log = Join-Path $env:LOCALAPPDATA 'yapvv-cutter\startup.log'
+          $stage = $null
+          $deadline = (Get-Date).AddMinutes(30)
+          while (!$run.WaitForExit(10000)) {
+            if (Test-Path -LiteralPath $log) {
+              $latest = Get-Content -LiteralPath $log -Tail 30 | Where-Object { $_ -like '>> *' } | Select-Object -Last 1
+              if ($latest -and $latest -ne $stage) { Write-Host $latest; $stage = $latest }
+            }
+            if ((Get-Date) -ge $deadline) {
+              $run.Kill()
+              if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 40 }
+              throw 'First-run check exceeded 30 minutes.'
+            }
+          }
+          Get-Content -LiteralPath $log -Tail 40
           if ($run.ExitCode -ne 0) { throw "First-run check failed with exit code $($run.ExitCode)" }
       - uses: actions/setup-python@v5
         with:

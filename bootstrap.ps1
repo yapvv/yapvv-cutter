@@ -12,7 +12,8 @@ function SignedSetup($url,$publisher,$options){
     Invoke-WebRequest $url -UseBasicParsing -OutFile $file
     $sig=Get-AuthenticodeSignature $file
     if($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notlike "*$publisher*"){throw "Не прошла проверка подписи: $publisher"}
-    $p=Start-Process $file -ArgumentList $options -PassThru -Wait
+    $p=Start-Process -FilePath $file -ArgumentList $options -WindowStyle Hidden -PassThru
+    if(!$p.WaitForExit(600000)){throw "Installation did not exit within 10 minutes: $publisher"}
     if($p.ExitCode){throw "Установщик $publisher вернул код $($p.ExitCode)"}
 }
 function RuntimeReady {

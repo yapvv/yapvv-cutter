@@ -9,7 +9,7 @@ on:
       version:
         description: 'Release tag (for example v2.0.1)'
         required: true
-        default: 'v2.0.0'
+        default: 'v2.0.1'
 
 permissions:
   contents: read
@@ -32,6 +32,7 @@ jobs:
       - name: Verify first-run setup from a separate download folder
         shell: powershell
         run: |
+          $env:CLIP_STUDIO_HOME = Join-Path $env:RUNNER_TEMP 'Cutter Data'
           $download = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'Cutter Downloads')
           $exe = Join-Path $download.FullName 'yapvv-cutter-windows-x64.exe'
           Copy-Item -LiteralPath 'yapvv - cutter.exe' -Destination $exe
@@ -52,16 +53,36 @@ jobs:
           }
           Get-Content -LiteralPath $log -Tail 40
           if ($run.ExitCode -ne 0) { throw "First-run check failed with exit code $($run.ExitCode)" }
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Verify clip selection, captions and MP4 export
+      - name: Open the desktop editor from the download folder
+        shell: powershell
+        run: |
+          $env:CLIP_STUDIO_HOME = Join-Path $env:RUNNER_TEMP 'Cutter Data'
+          $download = Join-Path $env:RUNNER_TEMP 'Cutter Downloads'
+          $exe = Join-Path $download 'yapvv-cutter-windows-x64.exe'
+          $launch = Start-Process -FilePath $exe -WorkingDirectory $download -WindowStyle Hidden -PassThru
+          $editor = $null
+          try {
+            for ($attempt = 0; $attempt -lt 60 -and !$editor; $attempt++) {
+              if ($launch.HasExited -and $launch.ExitCode -ne 0) { throw 'Launcher stopped before opening the desktop editor.' }
+              $editor = Get-Process -Name pythonw -ErrorAction SilentlyContinue |
+                Where-Object { $_.MainWindowTitle -eq 'yapvv - cutter' } |
+                Select-Object -First 1
+              if (!$editor) { Start-Sleep -Seconds 2 }
+            }
+            if (!$editor) { throw 'The desktop editor did not open within two minutes.' }
+          } finally {
+            Get-Content -LiteralPath "$env:LOCALAPPDATA\yapvv-cutter\startup.log" -Tail 30
+            if ($editor) { $null = $editor.CloseMainWindow() }
+          }
+      - name: Verify Russian speech recognition, captions and MP4 export
         shell: pwsh
         run: |
-          python -m unittest -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:CLIP_STUDIO_HOME = Join-Path $env:RUNNER_TEMP 'Cutter Data'
           $env:Path = "$env:LOCALAPPDATA\yapvv-cutter\ffmpeg;$env:Path"
-          python check_export.py
+          $python = Join-Path $env:LOCALAPPDATA 'yapvv-cutter\venv\Scripts\python.exe'
+          & $python -m unittest -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $python check_export.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
@@ -81,7 +102,7 @@ jobs:
       - name: Publish the verified build
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version || 'v2.0.0' }}
+          VERSION: ${{ inputs.version || 'v2.0.1' }}
         run: |
           set -euo pipefail
           [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]

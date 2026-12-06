@@ -77,7 +77,8 @@ def analyze(source, title, model, device, method, count, progress):
         started = time.monotonic()
         with tempfile.TemporaryFile() as log:
             with subprocess.Popen([sys.executable, __file__, str(path), str(transcript), model, device],
-                                  stdout=subprocess.PIPE, stderr=log, text=True) as child:
+                                  stdout=subprocess.PIPE, stderr=log, text=True, encoding="utf-8",
+                                  env={**os.environ, "PYTHONIOENCODING": "utf-8"}) as child:
                 for line in child.stdout:
                     try:
                         position = min(duration, float(line.strip()))
@@ -88,8 +89,11 @@ def analyze(source, title, model, device, method, count, progress):
                         progress(f"Распознавание · {position/duration:.0%} · до конца этапа ≈ {remaining} с")
             if child.returncode:
                 log.seek(0)
-                raise RuntimeError("Ошибка Faster-Whisper. Проверьте загрузку модели или выберите CPU.\n"+
-                                   log.read().decode("utf-8", errors="replace")[-1600:])
+                details = log.read().decode("utf-8", errors="replace").strip()
+                reason = details.splitlines()[-1] if details else f"Код завершения {child.returncode}"
+                report = folder / "whisper-error.log"
+                report.write_text(details or reason, encoding="utf-8")
+                raise RuntimeError(f"Ошибка распознавания: {reason}\nПолный отчёт: {report}")
         elapsed=time.monotonic()-started
         if elapsed>10:
             record(ROOT,"asr-"+model+device,(elapsed-8)/duration)
@@ -99,17 +103,21 @@ def analyze(source, title, model, device, method, count, progress):
         rows = shortlist(rows, count)
     if method in ("Ollama", "Ollama · быстро"):
         from portable import model_service
-        batches = math.ceil(len(rows)/8)
+        batch_size = 4
+        batches = math.ceil(len(rows)/batch_size)
         progress("Запуск локальной модели Ollama…")
         with model_service():
             started = time.monotonic()
-            for start in range(0, len(rows), 8):
-                done = start//8
+            for start in range(0, len(rows), batch_size):
+                done = start//batch_size
                 rate = (time.monotonic()-started)/done if done else 65
                 progress(f"Оценка Ollama · {done+1}/{batches} · до конца этапа ≈ {math.ceil(rate*(batches-done))} с")
-                judge(rows[start:start+8], "qwen2.5:7b", last=start+8 >= len(rows))
+                judge(rows[start:start+batch_size], "qwen2.5:7b", last=start+batch_size >= len(rows))
             if batches:
-                record(ROOT,"ollama",(time.monotonic()-started)/batches)
+                record(ROOT,"ollama-context",(time.monotonic()-started)/batches)
+        rows = [row for row in rows if row["score"] > 45]
+        if not rows:
+            raise ValueError("Модель не нашла самостоятельного эпизода длительностью 20–60 секунд.")
     chosen = select(rows, count)
     if not chosen:
         raise ValueError("Не удалось выделить фрагмент с речью длиной от 20 секунд.")
@@ -131,4 +139,5 @@ def read_project(path):
 
 if __name__ == "__main__":
     transcribe(Path(sys.argv[1]), Path(sys.argv[2]), *sys.argv[3:5])
+
 

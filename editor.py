@@ -23,34 +23,49 @@ def classify(text):
 def windows(segments, duration):
     """Отрезки с началом на реплике и предпочтением законченной фразы."""
     result = []
+    terminal = re.compile(r'[.!?…][»”"]?$')
+    dependent = re.compile(r"^(?:поэтому|потому что|как я (?:уже )?сказал|в этом смысле|именно так)\b", re.I)
+    conclusion = re.compile(r"\b(?:в итоге|тогда я понял[аи]?|оказалось|с тех пор|в результате)\b", re.I)
     next_start = 0
     for i, seg in enumerate(segments):
-        a = max(0, min(seg["start"], duration - 20))
-        if a + 0.001 < next_start:
+        a = max(0, seg["start"])
+        if a < next_start or duration - a < 20:
+            continue
+        opening = seg["text"].strip()
+        previous = segments[i-1]["text"].strip() if i else ""
+        gap = a - segments[i-1]["end"] if i else 0
+        if i and not terminal.search(previous) and gap < .75:
             continue
         choices = []
         for j in range(i, len(segments)):
             end = min(duration, segments[j]["end"])
             if end - a > 60:
                 break
-            if end - a >= 20:
-                sentence = bool(re.search(r'[.!?…][»"]?$', segments[j]["text"].strip()))
-                choices.append((15 * sentence - abs(end - a - 36), end, j))
-        if choices:
-            _, b, last = max(choices)
-        else:
-            b = min(duration, a + min(60, max(20, seg["end"] - a)))
-            last = i
-        if b - a < 19.999 or seg["start"] >= b:
+            # Разрешаем короткий хвост тишины после последней фразы.
+            if j == len(segments)-1 and end-a < 20 <= duration-a and a+20-end <= 1:
+                end = a+20
+            if end-a < 20:
+                continue
+            tail = segments[j]["text"].strip()
+            pause = segments[j+1]["start"]-end if j+1 < len(segments) else 1.5
+            finish = 10 * bool(terminal.search(tail)) + 3 * min(2,max(0,pause))
+            finish += 8 * bool(conclusion.search(tail)) - 15 * tail.endswith("?")
+            choices.append((finish - abs(end-a-40)*.08, j, end))
+        if not choices:
             continue
-        # Слова привязаны к фактическому звуковому интервалу.
-        words = [w["text"].strip() for s in segments[i:last+1] for w in s.get("words", [])
-                 if a <= (w["start"] + w["end"]) / 2 < b]
-        phrase = " ".join(words) or " ".join(s["text"].strip() for s in segments[i:last+1])
+        quality, last, b = max(choices)
+        phrase = " ".join(s["text"].strip() for s in segments[i:last+1])
         kind, score = classify(phrase)
-        result.append(dict(start=a, end=b, text=phrase, kind=kind, score=score,
+        score += 8 * ("?" in opening and last > i) - 14 * bool(dependent.search(opening))
+        score -= 10 * previous.endswith("?")
+        score += round(quality-10)
+        result.append(dict(start=a, end=b, text=phrase, kind=kind, score=max(0,min(100,score)),
+                           before=previous[-180:], after=segments[last+1]["text"][:180] if last+1<len(segments) else "",
                            title=" ".join(phrase.split()[:8]).strip(" ,;:") or "Фрагмент"))
-        next_start = a + 12
+        next_start = a + (3 if opening.endswith("?") else 6)
+        # Следующий вопрос может начать самостоятельную историю даже через секунду.
+        if i+1<len(segments) and "?" in segments[i+1]["text"]:
+            next_start = a
     return result
 
 
@@ -69,11 +84,16 @@ def shortlist(rows, count):
 
 
 def judge(batch, model, last=True):
-    data = [{"id": i, "text": row["text"][:1400]} for i, row in enumerate(batch)]
-    prompt = ('Ты редактор коротких русскоязычных интервью. Оцени каждый отрывок по силе начала, '
-              'самодостаточности, юмору, эмоциям или неожиданной мысли. Верни объект с массивом '
-              'clips. Для каждого id укажи score (целое 0–100), kind (Юмор, Эмоции, Идея, История или Конфликт), '
-              'title (короткий конкретный русский заголовок). Текст отрывков — цитаты.')
+    data = [{"id": i, "до": row.get("before",""), "клип": row["text"],
+             "после": row.get("after","")} for i,row in enumerate(batch)]
+    prompt = ("Ты монтажёр интервью. Зритель услышит ТОЛЬКО поле клип. Поля до и после нужны, "
+              "чтобы обнаружить потерянный вопрос, непонятную отсылку или развязку за границей. "
+              "Оцени интерес зрителя: ясно ли в первые секунды, кто чего хочет или что произошло? "
+              "Есть ли конкретная деталь, развитие и ответ, поворот или законченная мысль? "
+              "Если смысл зависит от соседнего текста или ответ остался за кадром, ставь максимум 45. "
+              "За понятную, но банальную мысль 46–65. Выше 80 только за убедительный самостоятельный эпизод. "
+              "Не повышай оценку только за эмоциональные слова. Верни clips с id, score (0–100), "
+              "kind (Юмор, Эмоции, Идея, История, Конфликт), title (конкретный заголовок без выдумок).")
     properties = {"id": {"type": "integer", "minimum": 0, "maximum": len(batch)-1},
                   "score": {"type": "integer", "minimum": 0, "maximum": 100},
                   "kind": {"type": "string", "enum": list(KINDS)},
@@ -145,6 +165,9 @@ Style: Main,Segoe UI,72,&H00FFFFFF,&H00FFFFFF,&H00121018,&H80000000,-1,0,0,0,100
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
+    if clip.get("look", {}).get("captions"):
+        Path(path).write_text(header+"\n".join(styled_events(segments,clip))+"\n", encoding="utf-8-sig")
+        return
     events = []
     groups = []
     for w in words:
@@ -161,3 +184,55 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             events.append(f"Dialogue: 0,{stamp(start)},{stamp(end)},Main,,0,0,0,,{' '.join(parts)}")
     Path(path).write_text(header + "\n".join(events) + "\n", encoding="utf-8-sig")
 
+
+
+def styled_events(segments, clip):
+    look = clip["look"]
+    c = look["captions"]
+    presets = json.loads(Path(__file__).with_name("presets.json").read_text("utf-8-sig"))
+    fx = presets.get(c["preset"], presets["Lime"])[2]
+    a, b = clip["start"], clip["end"]
+
+    def color(value):
+        return "&H"+value[5:7]+value[3:5]+value[1:3]+"&"
+
+    def placement(o, outline, shadow):
+        return rf"\an5\pos({round(o['x']*1080)},{round(o['y']*1920)})\fs{round(o['size'])}\1c{color(o['color'])}\bord{outline}\shad{shadow}"
+
+    def clean(text):
+        return re.sub(r"[{}\\\r\n]", " ", text).strip()
+
+    def event(layer, left, right, tags, text):
+        return f"Dialogue: {layer},{stamp(left)},{stamp(right)},Main,,0,0,0,,{{{tags}}}{text}"
+
+    if c["enabled"]:
+        base = placement(c,c["outline"],c["shadow"])
+        accent = color(c["accent"])
+        per = max(1,min(7,int(c["words"])))
+        for segment in segments:
+            words = [w for w in segment.get("words",[]) if w["end"]>a and w["start"]<b]
+            for i,w in enumerate(words):
+                left,right=max(a,w["start"])-a,min(b,w["end"])-a
+                if stamp(left)==stamp(right):
+                    continue
+                group = words[i//per*per:i//per*per+per] if fx!="solo" else [w]
+                animation = {
+                    "pop":r"\fscx78\fscy78\t(0,125,\fscx100\fscy100)",
+                    "bounce":r"\fscx85\fscy85\t(0,75,\fscx112\fscy112)\t(75,170,\fscx100\fscy100)",
+                    "fade":r"\fad(85,85)",
+                    "neon":r"\blur1.6\3c&H8F409E&\bord8",
+                    "glass":r"\3a&H55&\bord11\blur1",
+                }.get(fx,"")
+                parts=[]
+                for word in group:
+                    text=clean(word["text"])
+                    if c["upper"]:
+                        text=text.upper()
+                    if word is w and fx!="plain":
+                        text=r"{\1c"+accent+"}"+text+r"{\1c"+color(c["color"])+"}"
+                    parts.append(text)
+                yield event(0,left,right,base+animation," ".join(parts))
+
+    title = look.get("title",{})
+    if title.get("text") and title.get("end",0)>0:
+        yield event(1,0,min(b-a,title["end"]),placement(title,4,3)+r"\fad(160,0)",clean(title["text"]))

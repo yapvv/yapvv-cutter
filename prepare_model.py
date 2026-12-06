@@ -6,7 +6,6 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-from faster_whisper.utils import download_model
 from pipeline import ROOT
 
 REVISION = "536b0662742c02347bc0e980a01041f333bce120"
@@ -26,26 +25,28 @@ def valid(path):
 
 
 def prepare():
-    dest = ROOT / "Модели" / "small"
+    dest = Path(os.environ.get("CLIP_STUDIO_WHISPER_DIR") or ROOT / "Модели" / "small")
     dest.mkdir(parents=True, exist_ok=True)
-    if all(valid(dest/name) for name in DIGESTS):
+    missing = [name for name in DIGESTS if not valid(dest/name)]
+    if not missing:
         return
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         staging = Path(tmp)
-        try:
-            download_model("small", output_dir=tmp, revision=REVISION)
-        except Exception as err:
-            print("Hugging Face недоступен. Загрузка недостающих файлов с ModelScope.", err)
-        for name in DIGESTS:
+        for name in missing:
             path = staging / name
-            if not valid(path):
-                url = "https://www.modelscope.cn/models/Systran/faster-whisper-small/resolve/master/"+name
-                with urllib.request.urlopen(url, timeout=120) as response, path.open("wb") as out:
-                    shutil.copyfileobj(response, out)
-            if not valid(path):
-                raise ValueError("Не совпала контрольная сумма файла "+name)
-        for name in DIGESTS:
-            os.replace(staging / name, dest / name)
+            print(">> Загрузка Whisper small: "+name, flush=True)
+            for base in (f"https://huggingface.co/Systran/faster-whisper-small/resolve/{REVISION}/",
+                         "https://www.modelscope.cn/models/Systran/faster-whisper-small/resolve/master/"):
+                try:
+                    with urllib.request.urlopen(base+name, timeout=120) as response, path.open("wb") as out:
+                        shutil.copyfileobj(response, out)
+                    if valid(path):
+                        break
+                except OSError as error:
+                    print(error, flush=True)
+            else:
+                raise ValueError("Не удалось получить проверенный файл "+name)
+            os.replace(path, dest / name)
     print("Whisper small готова.")
 
 

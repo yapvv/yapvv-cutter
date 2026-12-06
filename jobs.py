@@ -139,7 +139,7 @@ def run(request, progress):
         seconds = max(1, round((total-completed)*rate))
         progress(f'{"Предпросмотр" if preview else "Экспорт"} · {j+1}/{len(indices)} · ориентир до конца ≈ {seconds} с')
         if preview:
-            signature = repr((c["start"], c["end"], style, mode, "540p-v2")).encode()
+            signature = repr((c["start"], c["end"], style, mode, c.get("look"), "540p-v3")).encode()
             path = folder / ("preview-"+hashlib.sha256(signature).hexdigest()[:16]+".mp4")
         else:
             path = folder / f'{j+1:02d}_{c["kind"]}_{int(c["start"])}s.mp4'

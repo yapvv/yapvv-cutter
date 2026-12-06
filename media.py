@@ -97,11 +97,18 @@ def coordinate(points, axis):
 
 def render(path, stream, segments, clip, style, mode, output, preview=False):
     path, output = Path(path).resolve(), Path(output).resolve()
+    crop = clip.get("look", {}).get("crop", {})
+    mode = {"auto":"По говорящему","center":"По центру","manual":"Вручную"}.get(crop.get("mode"),mode)
+    zoom = max(1,min(2.5,float(crop.get("zoom",1)))) if mode=="Вручную" else 1
     points = track(path, clip, stream) if mode == "По говорящему" else [(0, .5, .5)]
     xx, yy = coordinate(points, 1), coordinate(points, 2)
+    if mode == "Вручную":
+        x,y = (max(0,min(1,float(crop.get(axis,.5)))) for axis in ("x","y"))
+        xx=f"{x}*(1-ow/iw)+ow/iw/2"
+        yy=f"{y}*(1-oh/ih)+oh/ih/2"
     ow, oh = (540, 960) if preview else (1080, 1920)
     filters = ("scale='trunc(iw*sar/2)*2':ih,setsar=1,"
-               "crop=w='min(iw,trunc(ih*9/16/2)*2)':h='min(ih,trunc(iw*16/9/2)*2)':"
+               f"crop=w='max(2,trunc(min(iw,ih*9/16)/{zoom}/2)*2)':h='max(2,trunc(min(ih,iw*16/9)/{zoom}/2)*2)':"
                f"x='clip(iw*({xx})-ow/2,0,iw-ow)':y='clip(ih*({yy})-oh/2,0,ih-oh)',"
                f"scale={ow}:{oh},setsar=1,fps=30,ass=captions.ass")
     output.parent.mkdir(parents=True, exist_ok=True)

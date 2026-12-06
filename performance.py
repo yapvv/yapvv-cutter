@@ -84,12 +84,12 @@ def forecast(root, duration, model, device, method, count, cached=False):
     asr*= {"small":1,"medium":2.1,"base":.65}.get(model,1)
     history=samples(root,"asr-"+model+device)
     speech=0 if cached else duration*(statistics.median(history) if history else asr)+8
-    groups=math.ceil(duration/96)
+    groups=math.ceil(duration/32)
     if method=="Ollama · быстро":
-        groups=min(groups,math.ceil(3*count/8))
+        groups=min(groups,math.ceil(3*count/4))
     if method=="Быстрый по тексту":
         groups=0
-    rank=samples(root,"ollama")
+    rank=samples(root,"ollama-context")
     batch_time=65/gpu_speed if hw["vram"]>=6 else 155/cpu_speed
     seconds=speech+groups*(statistics.median(rank) if rank else batch_time)+2
     return dict(low=max(1,round(seconds*.62)),high=max(2,round(seconds*1.75)),cached=cached,
@@ -103,3 +103,4 @@ def export_rate(root, mode):
     hw=detect()
     speed=max(.3,min(2.5,(hw["threads"]/16)**.65 * (max(1500,hw["mhz"] or 3200)/3200)**.4))
     return (.36 if mode=="По говорящему" else .26)/speed
+

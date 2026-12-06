@@ -76,6 +76,8 @@ jobs:
           }
       - name: Verify Russian speech recognition, captions and MP4 export
         shell: pwsh
+        env:
+          PYTHONUTF8: '1'
         run: |
           $env:CLIP_STUDIO_HOME = Join-Path $env:RUNNER_TEMP 'Cutter Data'
           $env:Path = "$env:LOCALAPPDATA\yapvv-cutter\ffmpeg;$env:Path"

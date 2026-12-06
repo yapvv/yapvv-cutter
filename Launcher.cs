@@ -34,24 +34,51 @@ static class Launcher {
             }
         }
     }
+    static void RunCheck(ProcessStartInfo start, string log) {
+        using (var proc = new Process { StartInfo = start })
+        using (var writer = new StreamWriter(log, false, Encoding.UTF8)) {
+            DataReceivedEventHandler receive = (sender, e) => {
+                if (e.Data == null) return;
+                lock (writer) { writer.WriteLine(e.Data); writer.Flush(); }
+            };
+            proc.OutputDataReceived += receive;
+            proc.ErrorDataReceived += receive;
+            proc.Start();
+            proc.BeginOutputReadLine();
+            proc.BeginErrorReadLine();
+            proc.WaitForExit();
+            Environment.ExitCode = proc.ExitCode;
+        }
+    }
+
     [STAThread]
     static void Main(string[] args) {
-        Application.EnableVisualStyles();
+        bool checkOnly = Array.IndexOf(args, "--check-only") >= 0;
+        if (!checkOnly) Application.EnableVisualStyles();
         string home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"yapvv-cutter");
         string folder = Path.Combine(home, Assembly.GetExecutingAssembly().ManifestModule.ModuleVersionId.ToString("N"));
         bool owner;
         using (var gate = new Mutex(true, @"Local\yapvv-cutter-setup", out owner)) {
-            if (!owner) { MessageBox.Show("Подготовка уже выполняется.", "yapvv - cutter"); return; }
+            if (!owner) {
+                Environment.ExitCode = 1;
+                if (!checkOnly) MessageBox.Show("Подготовка уже выполняется.", "yapvv - cutter");
+                return;
+            }
             try {
                 Extract(folder);
                 var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe"),
-                    "-NoProfile -ExecutionPolicy Bypass -File bootstrap.ps1" + (Array.IndexOf(args,"--check-only")>=0 ? " -CheckOnly" : ""));
+                    "-NoProfile -ExecutionPolicy Bypass -File bootstrap.ps1" + (checkOnly ? " -CheckOnly" : ""));
                 start.WorkingDirectory = folder;
                 start.EnvironmentVariables["CUTTER_INSTALL_HOME"] = home;
                 start.EnvironmentVariables["CUTTER_EXE_DIR"] = AppDomain.CurrentDomain.BaseDirectory;
                 start.UseShellExecute = false; start.CreateNoWindow = true;
                 start.RedirectStandardError = start.RedirectStandardOutput = true;
                 start.StandardOutputEncoding = start.StandardErrorEncoding = Encoding.UTF8;
+                string log = Path.Combine(home, "startup.log");
+                if (checkOnly) {
+                    RunCheck(start, log);
+                    return;
+                }
                 using (var form = new Form()) using (var proc = new Process()) {
                     form.Text="yapvv - cutter"; form.Width=560; form.Height=172; form.StartPosition=FormStartPosition.CenterScreen;
                     form.FormBorderStyle=FormBorderStyle.FixedDialog; form.ControlBox=false;
@@ -59,7 +86,6 @@ static class Launcher {
                     var label=new Label { Dock=DockStyle.Fill, Padding=new Padding(18), Text="Проверяем компоненты…", AutoEllipsis=true, Font=new Font("Segoe UI",11) };
                     form.Controls.Add(label); form.Controls.Add(new ProgressBar { Dock=DockStyle.Bottom,Style=ProgressBarStyle.Marquee, Height=5 });
                     proc.StartInfo=start;
-                    string log=Path.Combine(home,"startup.log");
                     using (var writer=new StreamWriter(log,false,Encoding.UTF8)) {
                         DataReceivedEventHandler receive=(o,e)=>{
                             if(String.IsNullOrWhiteSpace(e.Data)) return;
@@ -73,7 +99,7 @@ static class Launcher {
                                 await Task.Run((Action)proc.WaitForExit);
                                 if(proc.ExitCode!=0) {
                                     writer.Flush();
-                                    if(Array.IndexOf(args,"--check-only")<0) MessageBox.Show("Подготовка прервана. Подробности в журнале:\n"+log+"\n\n"+label.Text,"yapvv - cutter");
+                                    MessageBox.Show("Подготовка прервана. Подробности в журнале:\n"+log+"\n\n"+label.Text,"yapvv - cutter");
                                 }
                                 Environment.ExitCode=proc.ExitCode;
                             } catch(Exception ex){Environment.ExitCode=1;MessageBox.Show(ex.Message);}
@@ -82,7 +108,11 @@ static class Launcher {
                         Application.Run(form);
                     }
                 }
-            } catch(Exception e){Environment.ExitCode=1;MessageBox.Show(e.Message,"yapvv - cutter");}
+            } catch (Exception e) {
+                Environment.ExitCode = 1;
+                if (checkOnly) File.AppendAllText(Path.Combine(home, "startup.log"), e + Environment.NewLine);
+                else MessageBox.Show(e.Message, "yapvv - cutter");
+            }
         }
     }
 }

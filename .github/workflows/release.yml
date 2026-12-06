@@ -1,0 +1,81 @@
+name: Windows release
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release.yml']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release tag (for example v2.0.1)'
+        required: true
+        default: 'v2.0.0'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: windows-2022
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build Windows launcher
+        shell: powershell
+        run: .\Build-Exe.ps1
+      - name: Verify first-run setup from a separate download folder
+        shell: powershell
+        run: |
+          $download = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'Cutter Downloads')
+          $exe = Join-Path $download.FullName 'yapvv-cutter-windows-x64.exe'
+          Copy-Item -LiteralPath 'yapvv - cutter.exe' -Destination $exe
+          $run = Start-Process -FilePath $exe -ArgumentList '--check-only' -WorkingDirectory $download.FullName -Wait -PassThru
+          Get-Content -LiteralPath "$env:LOCALAPPDATA\yapvv-cutter\startup.log"
+          if ($run.ExitCode -ne 0) { throw "First-run check failed with exit code $($run.ExitCode)" }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify clip selection, captions and MP4 export
+        shell: pwsh
+        run: |
+          python -m unittest -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:Path = "$env:LOCALAPPDATA\yapvv-cutter\ffmpeg;$env:Path"
+          python check_export.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: ${{ runner.temp }}/Cutter Downloads/yapvv-cutter-windows-x64.exe
+          if-no-files-found: error
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+      - name: Publish the verified build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version || 'v2.0.0' }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $VERSION already exists. Choose a new version."
+            exit 1
+          fi
+          sha256sum yapvv-cutter-windows-x64.exe > SHA256SUMS.txt
+          gh release create "$VERSION" yapvv-cutter-windows-x64.exe SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "yapvv - cutter $VERSION" \
+            --notes "Windows x64. First launch downloads the required components and models. Installation instructions are in README.md."
